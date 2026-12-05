@@ -12,22 +12,21 @@ navigation system, or network.
 ## Architecture
 
 ```
-GitHub Actions (every 5 min)
+tools/collector.py  ──►  site/data/live.json, site/data/events.json
         │
-        ├─ tools/collector.py  ──►  data/live.json, data/events.json
-        │      │
-        │      ├─ api.adsb.lol   (public ADS-B, no CORS)
-        │      └─ opendata.adsb.fi (public ADS-B, no CORS)
-        │
-        └─ commits those two files to the `gh-pages` branch
+        ├─ api.adsb.lol    (public ADS-B, no CORS)
+        └─ opendata.adsb.fi (public ADS-B, no CORS)
                     │
                     ▼
-        GitHub Pages serves site/ + data/  ──►  browser polls every 30 s
+        static site/ served by any web server  ──►  browser polls every 30 s
 ```
 
 The feeds do not send CORS headers, so the browser cannot call them directly.
-The collector runs server-side in Actions and writes static JSON that Pages
-serves from the same origin. That is why the site works with no backend.
+The collector runs server-side and writes static JSON that the page fetches from
+the same origin. That is why the site works with no backend.
+
+The site is served locally (see "Run locally"). It is not deployed to GitHub
+Pages; the repository holds source only.
 
 ## Files
 
@@ -128,8 +127,7 @@ Or use the wrapper, which also refreshes the snapshot every 120 s:
 
 On the OpenHands work host, port 12000 maps to the `work-1` URL and 12001 to
 `work-2`. That URL is a live preview tied to the sandbox: it dies when the
-sandbox is paused or deleted. The durable copy is the GitHub Pages deployment
-described above.
+sandbox is paused or deleted. There is no other deployment.
 
 Offline test against a saved feed response:
 

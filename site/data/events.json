@@ -1,5 +1,27 @@
 [
  {
+  "t": 1796482556.326048,
+  "iso": "2026-12-05T14:55:56+00:00",
+  "hex": "8962d0",
+  "callsign": "ABY819",
+  "type": "A320",
+  "class": "COMMERCIAL",
+  "level": "ALERT",
+  "risk": 61,
+  "inside": true,
+  "borderKm": 15.4,
+  "lat": 34.11921,
+  "lon": 36.24979,
+  "alt": 36975,
+  "etaMin": null,
+  "entryLat": null,
+  "entryLon": null,
+  "reasons": [
+   "position is inside Lebanese territory",
+   "track is inbound toward Lebanese airspace"
+  ]
+ },
+ {
   "t": 1796481802.935443,
   "iso": "2026-12-05T14:43:22+00:00",
   "hex": "728633",

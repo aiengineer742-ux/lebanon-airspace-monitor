@@ -1,0 +1,21 @@
+[
+ {
+  "t": 1796481802.935443,
+  "iso": "2026-12-05T14:43:22+00:00",
+  "hex": "728633",
+  "callsign": "UBD105",
+  "type": "B734",
+  "class": "COMMERCIAL",
+  "level": "ALERT",
+  "risk": 50,
+  "inside": false,
+  "borderKm": 9.5,
+  "lat": 34.26462,
+  "lon": 36.67887,
+  "alt": 28175,
+  "reasons": [
+   "within 80 km of the border",
+   "track is inbound toward Lebanese airspace"
+  ]
+ }
+]

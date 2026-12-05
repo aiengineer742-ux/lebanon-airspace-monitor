@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lebanon Airspace Monitor</title>
+<meta name="description" content="Live ADS-B airspace monitoring around Lebanon: contacts, border proximity, classification and event log.">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="dot" id="statusDot"></span>
+    <h1>Lebanon Airspace Monitor</h1>
+    <span class="sub">live ADS-B · auto-refresh</span>
+  </div>
+  <div class="stats" id="stats">
+    <div class="stat"><span class="k">Contacts</span><span class="v" id="statTotal">–</span></div>
+    <div class="stat"><span class="k">Inside</span><span class="v" id="statInside">–</span></div>
+    <div class="stat"><span class="k">Military</span><span class="v" id="statMil">–</span></div>
+    <div class="stat"><span class="k">Alerts</span><span class="v" id="statAlerts">–</span></div>
+    <div class="stat"><span class="k">Updated</span><span class="v" id="statTime">–</span></div>
+  </div>
+</header>
+
+<main>
+  <section class="mapwrap">
+    <div id="map"></div>
+    <div class="legend">
+      <div><i class="sw normal"></i>Normal</div>
+      <div><i class="sw watch"></i>Watch</div>
+      <div><i class="sw alert"></i>Alert</div>
+      <div><i class="sw critical"></i>Critical</div>
+      <div><i class="sw inside"></i>Inside Lebanon</div>
+    </div>
+    <div class="banner" id="banner" hidden></div>
+  </section>
+
+  <aside class="side">
+    <div class="panel">
+      <h2>Event log</h2>
+      <div class="events" id="events"><p class="muted">Waiting for data…</p></div>
+    </div>
+    <div class="panel">
+      <h2>Highest risk contacts</h2>
+      <div class="contacts" id="contacts"><p class="muted">Waiting for data…</p></div>
+    </div>
+  </aside>
+</main>
+
+<footer>
+  <span id="footMeta">–</span>
+  <span class="attr">Data: adsb.lol, adsb.fi (public ADS-B aggregators). Coverage is receiver-dependent and may be incomplete; absence of a contact is not evidence of absence.</span>
+</footer>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -46,23 +46,43 @@ CLOSING_TOLERANCE_DEG = 35.0
 APPROACH_KM = 80.0
 
 SOURCES = [
-    ("adsb.lol", f"https://api.adsb.lol/v2/point/{CENTER_LAT}/{CENTER_LON}/{RADIUS_NM}", "ac"),
-    ("adsb.fi", f"https://opendata.adsb.fi/api/v2/lat/{CENTER_LAT}/lon/{CENTER_LON}/dist/{RADIUS_NM}", "aircraft"),
+    ("adsb.lol", f"https://api.adsb.lol/v2/point/{CENTER_LAT}/{CENTER_LON}/{RADIUS_NM}", "ac", None),
+    ("adsb.fi", f"https://opendata.adsb.fi/api/v2/lat/{CENTER_LAT}/lon/{CENTER_LON}/dist/{RADIUS_NM}", "aircraft", None),
 ]
+
+# Optional authenticated source. re-api.adsb.lol answers 401 "api key required"
+# without a key, so it is only queried when ADSB_API_KEY is set. Set it as a
+# repository secret and pass it through the workflow env to enable it.
+if os.environ.get("ADSB_API_KEY"):
+    SOURCES.append((
+        "re-api.adsb.lol",
+        f"https://re-api.adsb.lol/?point={CENTER_LAT},{CENTER_LON}&radius={RADIUS_NM}",
+        "ac",
+        os.environ["ADSB_API_KEY"],
+    ))
 
 UA = "lebanon-airspace-monitor/1.0 (+https://github.com/)"
 EVENT_CAP = 400
 EVENT_MIN_GAP_S = 600  # do not re-log the same contact more often than this
 
 
-def fetch(url: str, timeout: int = 25) -> dict | None:
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
+def fetch(url: str, api_key: str | None = None, timeout: int = 25) -> dict | None:
+    headers = {"User-Agent": UA, "Accept": "application/json"}
+    if api_key:
+        headers["X-Api-Key"] = api_key
+    req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             if resp.status != 200:
                 return None
             return json.loads(resp.read())
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError) as exc:
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            print(f"[warn] {url} -> 401 api key required; source skipped", file=sys.stderr)
+        else:
+            print(f"[warn] {url} -> HTTP {exc.code}", file=sys.stderr)
+        return None
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
         print(f"[warn] {url} -> {exc}", file=sys.stderr)
         return None
 
@@ -95,6 +115,7 @@ def build_snapshot(raw_by_source: dict[str, list[dict]], ring: list[geo.Point],
             c.closing = geo.angle_diff(c.track_deg, to_border) <= CLOSING_TOLERANCE_DEG
         C.classify(c)
         C.score(c, APPROACH_KM)
+        C.project_entry(c, ring, geo)
 
     contacts.sort(key=lambda x: (-x.risk_score, x.border_distance_m))
     return contacts
@@ -116,10 +137,15 @@ def update_events(events_path: Path, contacts: list[C.Contact], now: datetime) -
     now_ts = now.timestamp()
     new_events = []
     for c in contacts:
-        if c.risk_level not in ("ALERT", "CRITICAL"):
+        projected = (c.eta_min is not None and c.eta_min <= 20.0
+                     and c.classification in ("MILITARY", "STATE", "UAV"))
+        if c.risk_level not in ("ALERT", "CRITICAL") and not projected:
             continue
         if now_ts - last_seen.get(c.hex, 0.0) < EVENT_MIN_GAP_S:
             continue
+        reasons = list(c.reasons)
+        if projected:
+            reasons.insert(0, f"projected entry in {c.eta_min:.0f} min")
         new_events.append({
             "t": now_ts,
             "iso": now.isoformat(timespec="seconds"),
@@ -134,7 +160,10 @@ def update_events(events_path: Path, contacts: list[C.Contact], now: datetime) -
             "lat": round(c.lat, 5),
             "lon": round(c.lon, 5),
             "alt": None if c.alt_ft is None else int(round(c.alt_ft)),
-            "reasons": c.reasons[:4],
+            "etaMin": None if c.eta_min is None else round(c.eta_min, 1),
+            "entryLat": None if c.entry_lat is None else round(c.entry_lat, 5),
+            "entryLon": None if c.entry_lon is None else round(c.entry_lon, 5),
+            "reasons": reasons[:4],
         })
 
     events.extend(new_events)
@@ -163,8 +192,8 @@ def main() -> int:
         payload = json.loads(Path(args.offline_fixture).read_text())
         raw_by_source["fixture"] = payload.get("ac") or payload.get("aircraft") or []
     else:
-        for name, url, key in SOURCES:
-            payload = fetch(url)
+        for name, url, key, api_key in SOURCES:
+            payload = fetch(url, api_key)
             if payload:
                 raw_by_source[name] = payload.get(key) or []
 

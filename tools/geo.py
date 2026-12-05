@@ -125,3 +125,19 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     dl = math.radians(lon2 - lon1)
     a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
     return 2 * EARTH_R * math.asin(min(1.0, math.sqrt(a)))
+
+
+def destination(lat: float, lon: float, bearing: float,
+                distance_m: float) -> tuple[float, float]:
+    """Point reached from (lat, lon) along `bearing` degrees for `distance_m`.
+    Returns (lat, lon). Great-circle, so it stays correct over hundreds of km."""
+    d = distance_m / EARTH_R
+    b = math.radians(bearing)
+    p1 = math.radians(lat)
+    l1 = math.radians(lon)
+    p2 = math.asin(math.sin(p1) * math.cos(d) +
+                   math.cos(p1) * math.sin(d) * math.cos(b))
+    l2 = l1 + math.atan2(math.sin(b) * math.sin(d) * math.cos(p1),
+                         math.cos(d) - math.sin(p1) * math.sin(p2))
+    lon_out = (math.degrees(l2) + 540.0) % 360.0 - 180.0
+    return (math.degrees(p2), lon_out)

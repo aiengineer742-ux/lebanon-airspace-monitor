@@ -38,6 +38,11 @@ jobs:
           python-version: "3.12"
 
       - name: Collect snapshot
+        env:
+          # Optional. Add a repository secret named ADSB_API_KEY to enable the
+          # authenticated re-api.adsb.lol source. Without it that source is
+          # skipped and the two public feeds are used.
+          ADSB_API_KEY: ${{ secrets.ADSB_API_KEY }}
         run: python3 src/tools/collector.py --out "$RUNNER_TEMP/data"
 
       - name: Check out published branch

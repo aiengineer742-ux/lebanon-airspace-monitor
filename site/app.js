@@ -36,10 +36,16 @@ L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
 }).addTo(map);
 
 const aircraftLayer = L.layerGroup().addTo(map);
-const markers = new Map(); // hex -> { marker, el, label, contact }
+const projectionLayer = L.layerGroup().addTo(map);
+const markers = new Map(); // hex -> { marker, el, label, contact, line }
 
 let borderLayer = null;
 let lastSnapshot = null;
+let seenEventKeys = new Set();
+let firstEventLoad = true;
+let alertAudioCtx = null;
+let titleFlashTimer = null;
+const baseTitle = document.title;
 
 /* ---------- helpers ---------- */
 
@@ -106,6 +112,7 @@ function upsertMarker(c) {
     existing.marker.setLatLng([c.lat, c.lon]);
     existing.label.textContent = c.callsign || c.hex.toUpperCase();
     existing.contact = c;
+    updateProjection(existing, c, color);
     return;
   }
 
@@ -133,7 +140,33 @@ function upsertMarker(c) {
     map.setView([c.lat, c.lon], Math.max(map.getZoom(), 9), { animate: true });
   });
 
-  markers.set(c.hex, { marker, el: elNode, label, contact: c });
+  const entry = { marker, el: elNode, label, contact: c, line: null };
+  markers.set(c.hex, entry);
+  updateProjection(entry, c, color);
+}
+
+/* Projected entry: a dashed line from the contact to the point where its
+ * current track would cross into Lebanon, drawn only for contacts that are
+ * outside and have a computed entry point. */
+function updateProjection(entry, c, color) {
+  const hasEntry = !c.inside && c.entryLat != null && c.entryLon != null;
+  if (!hasEntry) {
+    if (entry.line) { entry.line.remove(); entry.line = null; }
+    return;
+  }
+  const latlngs = [[c.lat, c.lon], [c.entryLat, c.entryLon]];
+  if (entry.line) {
+    entry.line.setLatLngs(latlngs);
+    entry.line.setStyle({ color });
+  } else {
+    entry.line = L.polyline(latlngs, {
+      color,
+      weight: 1.5,
+      opacity: 0.55,
+      dashArray: '4 5',
+      interactive: false,
+    }).addTo(projectionLayer);
+  }
 }
 
 function renderMap(contacts) {
@@ -144,6 +177,7 @@ function renderMap(contacts) {
   }
   for (const [hex, entry] of markers) {
     if (!seen.has(hex)) {
+      if (entry.line) entry.line.remove();
       entry.marker.remove();
       markers.delete(hex);
     }
@@ -176,10 +210,13 @@ function renderContacts(contacts) {
     const alt = c.onGround ? 'ground' : (c.alt == null ? 'alt ?' : `${c.alt.toLocaleString()} ft`);
     const gs = c.gs == null ? '–' : `${Math.round(c.gs)} kt`;
     const where = c.inside ? 'inside Lebanon' : `${c.borderKm} km from border`;
+    const eta = (c.etaMin != null && !c.inside)
+      ? ` · entry in ${c.etaMin < 1 ? '<1' : Math.round(c.etaMin)} min`
+      : '';
     return `<div class="ct" data-hex="${esc(c.hex)}">
       <span class="cs">${esc(c.callsign || c.hex.toUpperCase())}</span>
       <span class="badge ${esc(c.class)}">${esc(c.class)}</span>
-      <span class="meta">${esc(c.type || '?')} · ${esc(alt)} · ${esc(gs)} · ${esc(where)}</span>
+      <span class="meta">${esc(c.type || '?')} · ${esc(alt)} · ${esc(gs)} · ${esc(where)}${esc(eta)}</span>
       <span class="meta"><span class="lvl ${esc(c.level)}">${esc(c.level)}</span> · risk ${c.risk} · ${esc(c.confidence)} confidence</span>
     </div>`;
   }).join('');
@@ -201,27 +238,121 @@ function renderEvents(events) {
   box.innerHTML = events.slice(0, 60).map((e) => {
     const alt = e.alt == null ? 'alt ?' : `${e.alt.toLocaleString()} ft`;
     const where = e.inside ? 'inside Lebanon' : `${e.borderKm} km from border`;
+    const eta = (e.etaMin != null && !e.inside) ? ` · entry in ${Math.round(e.etaMin)} min` : '';
     const why = (e.reasons || []).slice(0, 2).join('; ');
     return `<div class="ev ${esc(e.level)}">
       <div class="row1">
         <span class="cs">${esc(e.callsign || e.hex.toUpperCase())}</span>
         <span class="tm">${fmtTime(e.iso)}</span>
       </div>
-      <div class="meta">${esc(e.type || '?')} · ${esc(e.class)} · ${esc(alt)} · ${esc(where)}</div>
+      <div class="meta">${esc(e.type || '?')} · ${esc(e.class)} · ${esc(alt)} · ${esc(where)}${esc(eta)}</div>
       ${why ? `<div class="why">${esc(why)}</div>` : ''}
     </div>`;
   }).join('');
+}
+
+/* ---------- alerting ---------- */
+
+/* Browsers block audio until the page has had a user gesture. We try on every
+ * new alert; if the context is still suspended the visual alert and the title
+ * flash still fire, so nothing is silently lost. */
+function beep(level) {
+  try {
+    if (!alertAudioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      alertAudioCtx = new Ctx();
+    }
+    if (alertAudioCtx.state === 'suspended') alertAudioCtx.resume();
+    const now = alertAudioCtx.currentTime;
+    const osc = alertAudioCtx.createOscillator();
+    const gain = alertAudioCtx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(level === 'CRITICAL' ? 880 : 620, now);
+    if (level === 'CRITICAL') {
+      osc.frequency.setValueAtTime(660, now + 0.14);
+      osc.frequency.setValueAtTime(880, now + 0.28);
+    }
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+    osc.connect(gain).connect(alertAudioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.5);
+  } catch (err) {
+    console.warn('audio blocked', err);
+  }
+}
+
+function flashTitle(text) {
+  if (titleFlashTimer) return;
+  let on = false;
+  titleFlashTimer = setInterval(() => {
+    document.title = on ? baseTitle : text;
+    on = !on;
+  }, 900);
+  setTimeout(() => {
+    clearInterval(titleFlashTimer);
+    titleFlashTimer = null;
+    document.title = baseTitle;
+  }, 20_000);
+}
+
+function notify(ev) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const name = ev.callsign || ev.hex.toUpperCase();
+  const where = ev.inside ? 'inside Lebanon' : `${ev.borderKm} km from border`;
+  try {
+    new Notification(`${ev.level}: ${name}`, {
+      body: `${ev.class} · ${ev.type || '?'} · ${where}`,
+      tag: ev.hex,
+      silent: true,
+    });
+  } catch (err) {
+    console.warn('notification failed', err);
+  }
+}
+
+/* New events are detected by (hex, timestamp) so a re-render never re-alerts.
+ * The first load only seeds the set: opening the page must not fire a siren
+ * for history that was already there. */
+function handleNewEvents(events) {
+  const fresh = [];
+  for (const ev of events) {
+    const key = `${ev.hex}@${ev.t}`;
+    if (!seenEventKeys.has(key)) {
+      seenEventKeys.add(key);
+      if (!firstEventLoad) fresh.push(ev);
+    }
+  }
+  firstEventLoad = false;
+  if (!fresh.length) return;
+
+  const worst = fresh.some((e) => e.level === 'CRITICAL') ? 'CRITICAL' : 'ALERT';
+  beep(worst);
+  const names = fresh.slice(0, 2).map((e) => e.callsign || e.hex.toUpperCase()).join(', ');
+  flashTitle(`⚠ ${fresh.length} new ${worst}`);
+  for (const ev of fresh.slice(0, 3)) notify(ev);
+  console.info('new alerts', names);
 }
 
 function renderBanner(contacts) {
   const banner = el('banner');
   const critical = contacts.filter((c) => c.level === 'CRITICAL');
   const insideMil = contacts.filter((c) => c.inside && (c.class === 'MILITARY' || c.class === 'STATE'));
+  const projected = contacts
+    .filter((c) => !c.inside && c.etaMin != null && c.etaMin <= 20
+      && (c.class === 'MILITARY' || c.class === 'STATE' || c.class === 'UAV'))
+    .sort((a, b) => a.etaMin - b.etaMin);
 
   if (critical.length) {
     const names = critical.slice(0, 3).map((c) => c.callsign || c.hex.toUpperCase()).join(', ');
     banner.hidden = false;
     banner.textContent = `${critical.length} critical contact${critical.length > 1 ? 's' : ''}: ${names}`;
+  } else if (projected.length) {
+    const p = projected[0];
+    banner.hidden = false;
+    banner.textContent = `${p.callsign || p.hex.toUpperCase()} (${p.class}) projected to enter Lebanese airspace in ${Math.round(p.etaMin)} min`;
   } else if (insideMil.length) {
     banner.hidden = false;
     banner.textContent = `${insideMil.length} military/state contact${insideMil.length > 1 ? 's' : ''} inside Lebanese airspace`;
@@ -253,12 +384,14 @@ async function tick() {
 
     lastSnapshot = snapshot;
     const contacts = Array.isArray(snapshot.contacts) ? snapshot.contacts : [];
+    const eventList = Array.isArray(events) ? events : [];
 
     renderStats(snapshot);
     renderMap(contacts);
     renderContacts(contacts);
-    renderEvents(Array.isArray(events) ? events : []);
+    renderEvents(eventList);
     renderBanner(contacts);
+    handleNewEvents(eventList);
 
     const ageS = (Date.now() - new Date(snapshot.generatedAt).getTime()) / 1000;
     if (ageS > STALE_AFTER_S) {
@@ -274,8 +407,33 @@ async function tick() {
 
 /* ---------- boot ---------- */
 
+/* Audio and desktop notifications both need a user gesture once per origin.
+ * We arm them on the first interaction anywhere on the page, so the operator
+ * does not have to find a button. Until then the visual alert still works. */
+function armAlerts() {
+  if (alertAudioCtx && alertAudioCtx.state === 'running') return;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx && !alertAudioCtx) alertAudioCtx = new Ctx();
+    if (alertAudioCtx && alertAudioCtx.state === 'suspended') alertAudioCtx.resume();
+  } catch (err) {
+    console.warn('audio arm failed', err);
+  }
+  if ('Notification' in window && Notification.permission === 'default') {
+    Notification.requestPermission().catch(() => {});
+  }
+}
+
 (async function boot() {
   await loadBorder();
   await tick();
   setInterval(tick, REFRESH_MS);
+
+  const arm = () => {
+    armAlerts();
+    el('hint')?.classList.add('gone');
+  };
+  window.addEventListener('pointerdown', arm, { once: true });
+  window.addEventListener('keydown', arm, { once: true });
+  window.addEventListener('touchstart', arm, { once: true, passive: true });
 })();

@@ -115,6 +115,10 @@ class Contact:
     risk_score: int = 0
     risk_level: str = "NORMAL"
     reasons: list[str] = field(default_factory=list)
+    eta_min: float | None = None
+    entry_lat: float | None = None
+    entry_lon: float | None = None
+    entry_km: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -142,6 +146,10 @@ class Contact:
             "risk": self.risk_score,
             "level": self.risk_level,
             "reasons": self.reasons,
+            "etaMin": None if self.eta_min is None else round(self.eta_min, 1),
+            "entryLat": None if self.entry_lat is None else round(self.entry_lat, 5),
+            "entryLon": None if self.entry_lon is None else round(self.entry_lon, 5),
+            "entryKm": None if self.entry_km is None else round(self.entry_km, 1),
             "source": self.source,
         }
 
@@ -302,3 +310,35 @@ def score(c: Contact, approach_km: float) -> None:
         c.risk_level = "WATCH"
     else:
         c.risk_level = "NORMAL"
+
+
+# How far ahead the track is projected looking for a border crossing.
+PROJECTION_MAX_KM = 150.0
+PROJECTION_STEP_KM = 2.0
+
+
+def project_entry(c: Contact, ring: list[tuple[float, float]],
+                  geo_mod) -> None:
+    """Walk the current ground track forward and record where it first enters
+    Lebanese territory, plus the time to get there at current groundspeed.
+
+    This is dead-reckoning on a straight track: it ignores turns, holds and
+    altitude changes, so it is a projection, not a prediction. Contacts that
+    are already inside, on the ground, or without a track/speed get nothing.
+    """
+    if c.inside or c.on_ground or c.track_deg is None:
+        return
+    if c.gs_kt is None or c.gs_kt < 40.0:
+        return
+
+    km = PROJECTION_STEP_KM
+    while km <= PROJECTION_MAX_KM:
+        lat, lon = geo_mod.destination(c.lat, c.lon, c.track_deg, km * 1000.0)
+        if geo_mod.point_in_polygon(lon, lat, ring):
+            c.entry_lat = lat
+            c.entry_lon = lon
+            c.entry_km = km
+            speed_kmh = c.gs_kt * 1.852
+            c.eta_min = (km / speed_kmh) * 60.0
+            return
+        km += PROJECTION_STEP_KM

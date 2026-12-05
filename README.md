@@ -60,6 +60,36 @@ Order of precedence, highest first:
 A classification is a hint derived from broadcast metadata, not an
 identification. `confidence` is shown next to every contact for that reason.
 
+## Projected entry and alerting
+
+For every contact that is outside Lebanon, airborne, and has a track and
+groundspeed, the collector walks the current track forward in 2 km steps up to
+150 km and records the first point that falls inside the polygon. That gives
+`entryLat`, `entryLon`, `entryKm` and `etaMin` (distance divided by groundspeed).
+
+This is dead reckoning on a straight track. It ignores turns, holds and
+altitude changes, so it is a projection, not a prediction. The site draws it as
+a dashed line from the contact to the projected entry point.
+
+The page alerts on its own, with no clicks:
+
+- a new event of level `ALERT` or `CRITICAL`, or a military/state/UAV contact
+  projected to enter within 20 minutes, produces a short tone, a flashing tab
+  title and, if permitted, a desktop notification;
+- the first page load only seeds the seen-event set, so opening the site never
+  fires a siren for history that was already there;
+- browsers block audio until the page has had one user gesture. The page arms
+  audio and asks for notification permission on the first click or keypress
+  anywhere, and the visual alert works before that.
+
+## Optional authenticated source
+
+`re-api.adsb.lol` answers `401 api key required` without a key. The collector
+queries it only when `ADSB_API_KEY` is set, sending it as `X-Api-Key`. To enable
+it, add a repository secret named `ADSB_API_KEY`; the workflow already passes it
+through. Without the secret the two public feeds are used and the source is
+skipped with a warning in the run log.
+
 ## Risk score (0–100)
 
 | Condition | Points |
